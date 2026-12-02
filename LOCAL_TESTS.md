@@ -7,3 +7,9 @@ Newest entries at the bottom.
 - Commit: c140624
 - Model: n/a
 - Result: not run yet (Ollama provider and tests don't exist until B7/B8/L1)
+
+## 2026-12-02 20:10 UTC — local run
+- Commit: a2465da
+- Model: llama3.1:8b
+- Result: 5/5 passed (0 skipped)
+- Failures: none
