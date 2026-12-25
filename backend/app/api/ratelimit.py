@@ -24,14 +24,13 @@ exposed directly, since clients can set it to anything.
 
 import json
 import math
-import os
 import re
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.config import env_float, env_int
+from app.config import env_bool, env_float, env_int
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -49,13 +48,6 @@ MAX_TRACKED_CLIENTS = 10_000
 PRUNE_LOW_WATER = 0.9
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
-
-
 @dataclass(frozen=True)
 class RateLimitConfig:
     enabled: bool = True
@@ -67,10 +59,10 @@ class RateLimitConfig:
     def from_env(cls) -> "RateLimitConfig":
         """`RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_BURST`, `RATE_LIMIT_TRUST_PROXY`."""
         return cls(
-            enabled=_env_bool("RATE_LIMIT_ENABLED", True),
+            enabled=env_bool("RATE_LIMIT_ENABLED", True),
             per_minute=env_float("RATE_LIMIT_PER_MINUTE", 20.0),
             burst=env_int("RATE_LIMIT_BURST", 10),
-            trust_proxy=_env_bool("RATE_LIMIT_TRUST_PROXY", False),
+            trust_proxy=env_bool("RATE_LIMIT_TRUST_PROXY", False),
         )
 
 
@@ -192,9 +184,8 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
         retry_after = max(1, math.ceil(wait)) if math.isfinite(wait) else 3600
-        body = json.dumps(
-            {"detail": f"Rate limit exceeded. Try again in {retry_after} s."}
-        ).encode()
+        # The wait is only in Retry-After: the UI builds its "Try again in N s." from it.
+        body = json.dumps({"detail": "Rate limit exceeded"}).encode()
         await send(
             {
                 "type": "http.response.start",

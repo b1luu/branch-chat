@@ -21,15 +21,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.config import env_int
-from app.db.session import DEFAULT_DATABASE_URL, make_engine
+from app.db.session import database_url, make_engine
 
 logger = logging.getLogger("app.db.migrate")
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-
-
-def database_url() -> str:
-    return os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
 def wait_for_db(
@@ -57,9 +53,16 @@ def wait_for_db(
 
 
 def alembic_config(url: str) -> Config:
+    """Alembic settings for `url`, independent of the current directory."""
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
-    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", url)
+
+    def set_option(name: str, value: str) -> None:
+        # Alembic stores options in a ConfigParser, where `%` starts an
+        # interpolation: a URL-encoded password (`p%40ss`) crashed the migration.
+        cfg.set_main_option(name, value.replace("%", "%%"))
+
+    set_option("script_location", str(BACKEND_DIR / "alembic"))
+    set_option("sqlalchemy.url", url)
     # main() already configured logging; alembic.ini's fileConfig would disable existing loggers.
     cfg.attributes["configure_logger"] = False
     return cfg

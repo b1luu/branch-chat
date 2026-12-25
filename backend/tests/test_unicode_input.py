@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.validation import scrub_surrogates
+from app.api.validation import scrub_unencodable
 from app.db.models import Conversation, Message, Role
 from tests.test_reply_sse import done, new_conversation, parse_sse, reply
 
@@ -111,5 +111,5 @@ def test_ordinary_422_shape_is_unchanged(client: TestClient) -> None:
         ({"k": [f"{LONE_HIGH}", 1, None]}, {"k": ["\ufffd", 1, None]}),
     ],
 )
-def test_scrub_surrogates(raw: object, clean: object) -> None:
-    assert scrub_surrogates(raw) == clean
+def test_scrub_unencodable(raw: object, clean: object) -> None:
+    assert scrub_unencodable(raw) == clean

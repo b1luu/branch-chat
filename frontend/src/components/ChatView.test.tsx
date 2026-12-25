@@ -220,6 +220,24 @@ describe("ChatView — Ask about this", () => {
     expect(within(bubble).getByRole("button", { name: "Ask about this" })).toBeInTheDocument();
   });
 
+  it("offers the button when the drag is released outside the message list (Q39)", async () => {
+    mockFetch(jsonResponse([root, u1, a1]));
+    render(<ChatView leafId="a1" onLeafChange={vi.fn()} />);
+    selectText(await screen.findByText("A common table expression."), "common table");
+    fireEvent.mouseUp(screen.getByRole("textbox", { name: "Message" }));
+    expect(screen.getByRole("button", { name: "Ask about this" })).toBeInTheDocument();
+  });
+
+  it("withdraws the button when a click elsewhere drops the highlight (Q39)", async () => {
+    mockFetch(jsonResponse([root, u1, a1]));
+    render(<ChatView leafId="a1" onLeafChange={vi.fn()} />);
+    await screen.findByText("A common table expression.");
+    highlight("A common table expression.", "common table");
+    window.getSelection()?.removeAllRanges();
+    fireEvent.mouseUp(document.body);
+    expect(screen.queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
+  });
+
   it("creates a quote branch from the highlighted message, not the leaf", async () => {
     const stream = controlledSSE();
     const fetchMock = mockFetch(jsonResponse([root, u1, a1, u2, a2]), stream.response);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getTree } from "../api/client.ts";
 import type { TreeNode } from "../api/types.ts";
+import { errorText } from "../text.ts";
 import { flattenTree, pathIds } from "../tree.ts";
 import ErrorNotice from "./ErrorNotice.tsx";
 
@@ -61,7 +62,7 @@ export default function TreeSidebar({
         onTreeChange?.(t.nodes);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setFailure({ conversationId, message: err instanceof Error ? err.message : String(err) });
+        if (!cancelled) setFailure({ conversationId, message: errorText(err) });
       });
     return () => {
       cancelled = true;

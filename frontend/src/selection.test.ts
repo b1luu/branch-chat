@@ -43,6 +43,18 @@ afterEach(() => {
 });
 
 describe("selectionInMessage", () => {
+  it("still accepts an overshooting highlight once the Ask button is inside it (Q39)", () => {
+    const li = bubble("a1", "assistant", "The answer.");
+    const ask = document.createElement("button");
+    ask.className = "ask";
+    ask.textContent = "Ask about this";
+    li.append(ask);
+    const composer = document.createElement("form");
+    document.body.append(composer);
+    const sel = selectRange(textOf(li), 0, composer, 0);
+    expect(selectionInMessage(sel, "assistant")?.messageId).toBe("a1");
+  });
+
   it("returns the message id and trimmed text for a highlight inside one message", () => {
     const a = bubble("a1", "assistant", "A recursive CTE walks parent links.");
     const sel = selectText(a, " recursive CTE ");

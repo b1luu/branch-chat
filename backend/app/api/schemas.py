@@ -4,8 +4,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.api.validation import clean_text
 from app.db.models import DEFAULT_TITLE
+from app.text import clean_text
 
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 PREVIEW_CHARS = 80

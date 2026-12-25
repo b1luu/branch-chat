@@ -77,6 +77,11 @@ async function httpError(res: Response): Promise<ApiError> {
   return new ApiError(429, `${message}. ${hint}`, wait);
 }
 
+/** True if a failed fetch or body read was cancelled by us rather than broken. */
+function isAbort(err: unknown, signal?: AbortSignal | null): boolean {
+  return signal?.aborted === true || (err instanceof DOMException && err.name === "AbortError");
+}
+
 /**
  * `fetch`, but a failure to get any response becomes an `ApiError` with a
  * readable message (the browser's is just "Failed to fetch"). Aborts are
@@ -86,7 +91,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(path, init);
   } catch (err) {
-    if (init.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
+    if (isAbort(err, init.signal)) throw err;
     throw new ApiError(NETWORK_ERROR, NETWORK_ERROR_MESSAGE);
   }
 }
@@ -241,7 +246,7 @@ async function* readEvents(body: ReadableStream<Uint8Array>, signal?: AbortSigna
     try {
       next = await events.next();
     } catch (err) {
-      if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
+      if (isAbort(err, signal)) throw err;
       throw new ApiError(NETWORK_ERROR, STREAM_LOST_MESSAGE);
     }
     if (next.done) return;

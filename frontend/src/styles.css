@@ -399,6 +399,7 @@ nav[aria-label="Branches"] {
 }
 
 .ask {
+  user-select: none; /* keep its label out of a highlight that runs over it */
   margin-top: 0.4rem;
   font-size: 0.85rem;
   background: var(--accent);
