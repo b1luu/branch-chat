@@ -66,16 +66,26 @@ export function childrenIndex(nodes: readonly TreeNode[]): Map<string | null, Tr
   return index;
 }
 
-/** Ids on the root→`leafId` path (empty if the leaf isn't in `nodes`). */
-export function pathIds(nodes: readonly TreeNode[], leafId: string | null): Set<string> {
+/**
+ * Nodes from the root down to `leafId` (empty if the leaf isn't in `nodes`).
+ * `seen` guards against looping forever on a malformed parent cycle.
+ */
+function pathTo(nodes: readonly TreeNode[], leafId: string | null): TreeNode[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const ids = new Set<string>();
+  const path: TreeNode[] = [];
+  const seen = new Set<string>();
   let cur = leafId === null ? undefined : byId.get(leafId);
-  while (cur && !ids.has(cur.id)) {
-    ids.add(cur.id);
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    path.push(cur);
     cur = cur.parent_id === null ? undefined : byId.get(cur.parent_id);
   }
-  return ids;
+  return path.reverse();
+}
+
+/** Ids on the root→`leafId` path (empty if the leaf isn't in `nodes`). */
+export function pathIds(nodes: readonly TreeNode[], leafId: string | null): Set<string> {
+  return new Set(pathTo(nodes, leafId).map((n) => n.id));
 }
 
 export interface TreeRow {
@@ -161,20 +171,9 @@ export interface BranchSegment {
  * Returns [] if the leaf isn't in `nodes` (e.g. the tree is still refetching).
  */
 export function branchSegments(nodes: readonly TreeNode[], leafId: string | null): BranchSegment[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const path: TreeNode[] = [];
-  const seen = new Set<string>();
-  let cur = leafId === null ? undefined : byId.get(leafId);
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    path.push(cur);
-    cur = cur.parent_id === null ? undefined : byId.get(cur.parent_id);
-  }
-  path.reverse();
-
   const kids = childrenIndex(nodes);
   const segments: BranchSegment[] = [];
-  for (const node of path) {
+  for (const node of pathTo(nodes, leafId)) {
     const last = segments.at(-1);
     const oldestSibling = kids.get(node.parent_id)?.[0];
     if (last && oldestSibling?.id === node.id) last.end = node;

@@ -36,6 +36,18 @@ function clampTo(range: Range, el: HTMLElement): Range {
 }
 
 /**
+ * The range's text without the "Ask about this" button's own label. The button
+ * appears inside the bubble, so a highlight that overshoots the message covers
+ * it too; counting its label as foreign text would reject the highlight on the
+ * next mouseup, removing the button just as the user clicks it.
+ */
+function textWithoutAskButton(range: Range): string {
+  const copy = range.cloneContents();
+  copy.querySelectorAll(".ask").forEach((button) => button.remove());
+  return (copy.textContent ?? "").trim();
+}
+
+/**
  * Where the user's highlight is, if it is a usable quote.
  *
  * Accepts the selection only when all of its visible text sits inside the
@@ -65,7 +77,7 @@ export function selectionInMessage(selection: Selection | null, role: Role): Mes
     if (!content) continue;
     const inside = clampTo(range, content).toString().trim();
     // range text = before + inside + after; equal after trimming ⇔ before/after are whitespace.
-    if (!inside || inside !== range.toString().trim()) continue;
+    if (!inside || inside !== textWithoutAskButton(range)) continue;
     const bubble = content.closest<HTMLElement>("[data-message-id]");
     const messageId = bubble?.dataset.messageId;
     if (!messageId || bubble.dataset.role !== role) return null;

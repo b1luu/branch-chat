@@ -19,7 +19,7 @@ from app.api.schemas import (
     TreeOut,
 )
 from app.db import repository
-from app.db.models import Message
+from app.db.models import Conversation
 from app.llm import LLMProvider
 from app.services import budget, chat, merge
 from app.services.preview import make_preview
@@ -29,26 +29,27 @@ DB = Annotated[Session, Depends(get_db)]
 LLM = Annotated[LLMProvider, Depends(get_llm)]
 
 
+def _conversation_out(conv: Conversation, root_message_id: str | None) -> ConversationOut:
+    return ConversationOut(
+        id=conv.id, title=conv.title, created_at=conv.created_at, root_message_id=root_message_id
+    )
+
+
 @router.post("/conversations", status_code=status.HTTP_201_CREATED)
 def create_conversation(body: ConversationCreate, db: DB) -> ConversationOut:
     conv, root = repository.create_conversation(db, body.title, body.system_prompt)
     db.commit()
-    return ConversationOut(
-        id=conv.id, title=conv.title, created_at=conv.created_at, root_message_id=root.id
-    )
+    return _conversation_out(conv, root.id)
 
 
 @router.get("/conversations")
 def list_conversations(db: DB) -> list[ConversationOut]:
-    return [
-        ConversationOut(id=c.id, title=c.title, created_at=c.created_at, root_message_id=root_id)
-        for c, root_id in repository.list_conversations(db)
-    ]
+    return [_conversation_out(c, root_id) for c, root_id in repository.list_conversations(db)]
 
 
 @router.get("/conversations/{conversation_id}/tree")
 def get_tree(conversation_id: str, db: DB) -> TreeOut:
-    messages: list[Message] = repository.get_tree(db, conversation_id)
+    messages = repository.get_tree(db, conversation_id)
     return TreeOut(
         conversation_id=conversation_id,
         nodes=[

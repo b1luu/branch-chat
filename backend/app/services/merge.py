@@ -6,12 +6,12 @@ from collections.abc import Mapping, Sequence
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.validation import clean_text
 from app.config import env_int
 from app.db import repository
 from app.db.models import Message, Note, Role
-from app.llm import ChatMessage, LLMProvider
+from app.llm import ChatMessage, LLMProvider, complete
 from app.services import budget
+from app.services.budget import clip_turn
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +21,6 @@ SUMMARY_SYSTEM_PROMPT = (
     "No preamble, no headings."
 )
 DEFAULT_MERGE_MAX_TOKENS = 300
-# Cap each transcript turn so a huge branch can't blow the summarizer's context.
-TURN_CHARS = 4_000
 # Floor for the whole-transcript cap, so a tiny CONTEXT_TOKEN_BUDGET still leaves room.
 MIN_TRANSCRIPT_CHARS = 4_000
 OMITTED_TURNS = "[… {n} earlier turns of the side discussion omitted …]"
@@ -36,10 +34,6 @@ class MergeError(Exception):
 def merge_max_tokens() -> int:
     """Output cap for summaries (`MERGE_MAX_TOKENS`, default 300): notes should be short."""
     return env_int("MERGE_MAX_TOKENS", DEFAULT_MERGE_MAX_TOKENS)
-
-
-def _clip(text: str) -> str:
-    return text if len(text) <= TURN_CHARS else text[: TURN_CHARS - 1] + "…"
 
 
 def transcript_chars_for(context_budget: int, max_tokens: int) -> int:
@@ -60,11 +54,11 @@ def _format_turn(m: Message, notes: Sequence[Note] = ()) -> str:
     """
     speaker = "User" if m.role == Role.user else "Assistant"
     if m.quote:
-        text = f'{speaker} (about the excerpt "{_clip(m.quote)}"): {_clip(m.content)}'
+        text = f'{speaker} (about the excerpt "{clip_turn(m.quote)}"): {clip_turn(m.content)}'
     else:
-        text = f"{speaker}: {_clip(m.content)}"
+        text = f"{speaker}: {clip_turn(m.content)}"
     for note in notes:
-        text += "\n" + NESTED_NOTE.format(text=_clip(note.content))
+        text += "\n" + NESTED_NOTE.format(text=clip_turn(note.content))
     return text
 
 
@@ -115,7 +109,7 @@ def build_summary_prompt(
     """
     notes = notes or {}
     on_branch = {m.id for m in branch}
-    head = f"Main conversation message the side discussion branched from:\n{_clip(origin.content)}"
+    head = f"Main conversation message the side discussion branched from:\n{clip_turn(origin.content)}"
     turns = [
         _format_turn(m, [n for n in notes.get(m.id, ()) if n.source_leaf_id not in on_branch])
         for m in branch
@@ -171,12 +165,10 @@ async def merge_branch(
     # summarizer runs (Q29); nothing is pending, so this commit writes nothing.
     db.commit()
     try:
-        chunks = [c async for c in provider.stream(prompt, max_tokens=max_tokens)]
+        summary = await complete(provider, prompt, max_tokens)
     except Exception as exc:
         logger.exception("LLM provider %s failed while merging %s", provider.name, leaf_id)
         raise MergeError(f"LLM provider error: {exc}") from exc
-    # Lone surrogates (half an emoji) can't be stored; see chat.stream_reply.
-    summary = clean_text("".join(chunks)).strip()
     if not summary:
         raise MergeError("LLM returned an empty summary")
     note = Note(message_id=origin_id, source_leaf_id=leaf_id, content=summary)

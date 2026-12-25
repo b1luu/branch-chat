@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { selectionInMessage } from "../selection.ts";
-import { codePointLength, truncateCodePoints } from "../text.ts";
+import { codePointLength, errorText, truncateCodePoints } from "../text.ts";
 import { getPath, streamReply } from "../api/client.ts";
-import type { Message, Note } from "../api/types.ts";
+import type { Message } from "../api/types.ts";
 import ErrorNotice from "./ErrorNotice.tsx";
-import Markdown from "./Markdown.tsx";
+import MessageBubble from "./MessageBubble.tsx";
 
 interface ChatViewProps {
   /** The active leaf: the chat shows the root→leaf path and replies go under it. */
@@ -64,8 +64,6 @@ function replyParent(path: Message[] | null, leafId: string): string {
   const leaf = path?.at(-1);
   return leaf?.id === leafId && leaf.role === "user" && leaf.parent_id ? leaf.parent_id : leafId;
 }
-
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
  * Main pane: renders the active path as a normal chat and streams new replies.
@@ -132,8 +130,32 @@ export default function ChatView({ leafId, onLeafChange, onReplyPersisted, onQue
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const streaming = pending !== null;
+
+  /**
+   * After a mouse/keyboard selection settles, offer "Ask about this" if the
+   * highlight sits inside a single assistant message (see `selectionInMessage`).
+   *
+   * Listens on the document, not the message list: a drag is often released
+   * over the composer, and keys go to whatever has focus. It also withdraws the
+   * button once a click elsewhere drops the highlight.
+   */
+  useEffect(() => {
+    if (streaming) return;
+    const onSelectionEnd = () => {
+      const found = selectionInMessage(window.getSelection(), "assistant");
+      setSelection(found && { messageId: found.messageId, text: truncateCodePoints(found.text, MAX_QUOTE_CHARS) });
+    };
+    document.addEventListener("mouseup", onSelectionEnd);
+    document.addEventListener("keyup", onSelectionEnd);
+    return () => {
+      document.removeEventListener("mouseup", onSelectionEnd);
+      document.removeEventListener("keyup", onSelectionEnd);
+    };
+  }, [streaming]);
+
   const draftChars = codePointLength(draft);
   const tooLong = draftChars > MAX_CONTENT_CHARS;
+  const showCounter = draftChars >= COUNTER_FROM;
   const replacesQuestion = !quote && replyParent(path, leafId) !== leafId;
 
   async function send() {
@@ -191,16 +213,6 @@ export default function ChatView({ leafId, onLeafChange, onReplyPersisted, onQue
     }
   }
 
-  /**
-   * After a mouse/keyboard selection settles, offer "Ask about this" if the
-   * highlight sits inside a single assistant message (see `selectionInMessage`).
-   */
-  function onSelectionEnd() {
-    if (streaming) return;
-    const found = selectionInMessage(window.getSelection(), "assistant");
-    setSelection(found && { messageId: found.messageId, text: truncateCodePoints(found.text, MAX_QUOTE_CHARS) });
-  }
-
   function askAboutSelection() {
     if (!selection) return;
     setQuote(selection);
@@ -236,10 +248,11 @@ export default function ChatView({ leafId, onLeafChange, onReplyPersisted, onQue
   // branch streams, show only the path down to the quoted message.
   const shown = pending ? pathThrough(path, pending.parentId) : path;
   const visible = shown.filter((m) => m.role !== "system");
+  const charCount = `${draftChars.toLocaleString("en-US")} / ${MAX_CONTENT_CHARS.toLocaleString("en-US")} characters`;
 
   return (
     <section className="chat" aria-label="Chat">
-      <ol className="messages" aria-label="Messages" onMouseUp={onSelectionEnd} onKeyUp={onSelectionEnd}>
+      <ol className="messages" aria-label="Messages">
         {visible.map((m) => (
           <MessageBubble
             key={m.id}
@@ -284,16 +297,13 @@ export default function ChatView({ leafId, onLeafChange, onReplyPersisted, onQue
           rows={3}
           aria-invalid={tooLong || undefined}
           aria-describedby={
-            [replacesQuestion && "composer-hint", draftChars >= COUNTER_FROM && "composer-count"]
-              .filter(Boolean)
-              .join(" ") || undefined
+            [replacesQuestion && "composer-hint", showCounter && "composer-count"].filter(Boolean).join(" ") ||
+            undefined
           }
         />
-        {draftChars >= COUNTER_FROM && (
+        {showCounter && (
           <p id="composer-count" className={`char-count${tooLong ? " over" : ""}`} aria-live="polite">
-            {tooLong
-              ? `Message is too long: ${draftChars.toLocaleString("en-US")} / ${MAX_CONTENT_CHARS.toLocaleString("en-US")} characters.`
-              : `${draftChars.toLocaleString("en-US")} / ${MAX_CONTENT_CHARS.toLocaleString("en-US")} characters`}
+            {tooLong ? `Message is too long: ${charCount}.` : charCount}
           </p>
         )}
         <button type="submit" disabled={streaming || tooLong || draft.trim() === ""}>
@@ -301,52 +311,5 @@ export default function ChatView({ leafId, onLeafChange, onReplyPersisted, onQue
         </button>
       </form>
     </section>
-  );
-}
-
-interface BubbleProps {
-  id?: string;
-  role: Message["role"];
-  content: string;
-  quote?: string | null;
-  notes?: Note[] | undefined;
-  streaming?: boolean;
-  /** Set when text in this message is highlighted: shows the "Ask about this" button. */
-  onAsk?: () => void;
-}
-
-function MessageBubble({ id, role, content, quote, notes, streaming = false, onAsk }: BubbleProps) {
-  return (
-    <li
-      className={`message message-${role}`}
-      data-role={role}
-      data-message-id={id}
-      aria-busy={streaming || undefined}
-    >
-      {quote && <blockquote className="quote">{quote}</blockquote>}
-      {role === "user" ? (
-        // User turns are shown as typed: plain text, line breaks kept.
-        <div className="content plain" style={{ whiteSpace: "pre-wrap" }}>
-          {content}
-        </div>
-      ) : (
-        <div className="content markdown">{content ? <Markdown text={content} /> : streaming ? "…" : ""}</div>
-      )}
-      {onAsk && (
-        // preventDefault on mousedown keeps the highlight while the click lands.
-        <button type="button" className="ask" onMouseDown={(e) => e.preventDefault()} onClick={onAsk}>
-          Ask about this
-        </button>
-      )}
-      {notes?.map((n) => (
-        // Outside `.content`, so highlighting a note never offers "Ask about this".
-        <aside key={n.id} className="note" aria-label="Merged note">
-          <span className="note-label">Merged from a side branch</span>
-          <div className="note-body markdown">
-            <Markdown text={n.content} />
-          </div>
-        </aside>
-      ))}
-    </li>
   );
 }

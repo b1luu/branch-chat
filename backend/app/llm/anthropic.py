@@ -32,6 +32,7 @@ from typing import Any
 
 import httpx
 
+from app.config import env_bool
 from app.llm.base import DEFAULT_MAX_TOKENS, ChatMessage, LLMProvider, ProviderConfigError
 from app.llm.http_base import DEFAULT_TIMEOUT, ProviderError, iter_sse_json, raise_for_status
 
@@ -110,14 +111,9 @@ class AnthropicProvider(LLMProvider):
             base_url or os.getenv("ANTHROPIC_BASE_URL") or DEFAULT_ANTHROPIC_BASE_URL
         ).rstrip("/")
         self.timeout = timeout
-        if prompt_cache is None:
-            prompt_cache = os.getenv("ANTHROPIC_PROMPT_CACHE", "true").strip().lower() not in {
-                "0",
-                "false",
-                "no",
-                "off",
-            }
-        self.prompt_cache = prompt_cache
+        self.prompt_cache = (
+            env_bool("ANTHROPIC_PROMPT_CACHE", True) if prompt_cache is None else prompt_cache
+        )
 
     def build_payload(self, messages: list[ChatMessage], max_tokens: int) -> dict[str, Any]:
         """The JSON body sent upstream (public so tests can inspect it).

@@ -7,7 +7,6 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.schemas import MessageOut
-from app.api.validation import clean_text
 from app.config import env_int
 from app.db import repository
 from app.db.errors import ConflictError
@@ -15,6 +14,7 @@ from app.db.models import Message, Note, Role
 from app.llm import DEFAULT_MAX_TOKENS, ChatMessage, LLMProvider
 from app.services import budget
 from app.services.preview import make_preview
+from app.text import clean_text
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +126,26 @@ def create_user_node(db: Session, parent_id: str, content: str, quote: str | Non
     return msg
 
 
+def _save_reply(
+    session_factory: sessionmaker[Session], user_msg: Message, content: str
+) -> MessageOut:
+    """Persist the assistant's answer under `user_msg`, in a short session of its own.
+
+    Closing the session rolls back a failed commit. Returns plain values, read
+    while the session is open (the row is detached once it closes).
+    """
+    assistant = Message(
+        conversation_id=user_msg.conversation_id,
+        parent_id=user_msg.id,
+        role=Role.assistant,
+        content=content,
+    )
+    with session_factory() as db:
+        db.add(assistant)
+        db.commit()
+        return MessageOut.model_validate(assistant)
+
+
 async def stream_reply(
     session_factory: sessionmaker[Session],
     provider: LLMProvider,
@@ -136,26 +156,19 @@ async def stream_reply(
 ) -> AsyncIterator[str]:
     """SSE body for one reply: `user`, then `token`*, then `done` (or `error`).
 
-    Uses its own DB sessions because the response body runs after the request
-    handler returns: one to load the path and one to save the reply, both
-    closed before/after the model call so no connection waits on the LLM (Q29). The assistant node is written only once the stream
-    completes, so a failed or abandoned generation leaves no half-written reply;
-    an empty (or whitespace-only) answer is reported as `error` too.
-    Saving the reply is guarded as well: if the commit fails, the client gets an
-    `error` event instead of a stream that just stops (Q18). Unpaired UTF-16
-    surrogates in the provider's text (a JSON-escaped half emoji) are replaced
-    with U+FFFD before saving, since no database driver can encode them. This
-    runs on the joined text, so an emoji whose two halves arrived in separate
-    chunks is recombined into one code point rather than lost; tokens are
-    streamed as-is (JSON-escaped, so the client joins them the same way).
-    If the path is over `context_budget` (D2), old ancestors are condensed into
-    one summary message first; nothing about that is persisted to the tree.
+    * **Failures are reported.** Loading, generating and saving each end the
+      stream with an `error` event instead of just stopping (Q18).
+    * **Nothing half-written.** The assistant node is saved only once the model
+      finishes, so a failed, abandoned or blank generation persists nothing and
+      the childless user turn can be reused by a retry (see create_user_node).
+    * **No connection waits on the LLM (Q29).** The body runs after the request
+      handler returned, so it opens its own sessions: one to load the path, one
+      to save the reply. Generation can take minutes; a session held across it
+      would pin a pooled connection per in-flight reply and exhaust the pool.
+    * **Over budget (D2)**, old ancestors are condensed into one summary message
+      first; nothing about that is persisted to the tree.
     """
     yield sse("user", MessageOut.model_validate(user_msg).model_dump(mode="json"))
-    # Two short sessions, none open while the model runs (Q29): generation can
-    # take minutes, and a session kept open across it pins a pooled connection
-    # (an idle transaction on Postgres) per in-flight reply, so a few concurrent
-    # replies would exhaust the pool and stall every other request.
     try:
         with session_factory() as db:
             messages = prompt_for(db, user_msg.id)
@@ -163,44 +176,32 @@ async def stream_reply(
         logger.exception("could not load the path for %s", user_msg.id)
         yield sse("error", {"detail": "Could not load the conversation; please retry"})
         return
+
     prompt = await budget.fit_to_budget(messages, provider, context_budget, summary_max_tokens)
     chunks: list[str] = []
     try:
         async for chunk in provider.stream(prompt, max_tokens=max_tokens):
             chunks.append(chunk)
             yield sse("token", {"text": chunk})
-    except Exception as exc:  # provider/network failure: tell the client, persist nothing
+    except Exception as exc:  # provider/network failure
         logger.exception("LLM provider %s failed", provider.name)
         yield sse("error", {"detail": f"LLM provider error: {exc}"})
         return
+
+    # Clean the joined text, not each chunk: an emoji whose two surrogate halves
+    # arrived in separate chunks is then recombined rather than lost.
     content = clean_text("".join(chunks))
     if not content.strip():
-        # Treat a blank answer like a failure: a blank assistant node would be a
-        # dead bubble, and Anthropic rejects any later prompt containing an
-        # empty assistant turn, poisoning the whole branch. Keeping the user
-        # turn childless lets a retry reuse it (see create_user_node).
+        # A blank assistant node would be a dead bubble, and Anthropic rejects
+        # any later prompt containing one, poisoning the whole branch.
         logger.warning("LLM provider %s returned an empty reply", provider.name)
         yield sse("error", {"detail": "LLM returned an empty reply"})
         return
-    assistant = Message(
-        conversation_id=user_msg.conversation_id,
-        parent_id=user_msg.id,
-        role=Role.assistant,
-        content=content,
-    )
+
     try:
-        with session_factory() as db:
-            db.add(assistant)
-            try:
-                db.commit()
-            except Exception:
-                db.rollback()
-                raise
-            # Plain values for the `done` event, read while the session is open
-            # (the object is detached once it closes).
-            done = MessageOut.model_validate(assistant).model_dump(mode="json")
+        saved = _save_reply(session_factory, user_msg, content)
     except Exception:
         logger.exception("could not save the reply to %s", user_msg.id)
         yield sse("error", {"detail": "Could not save the reply; please retry"})
         return
-    yield sse("done", done)
+    yield sse("done", saved.model_dump(mode="json"))

@@ -13,8 +13,13 @@ from sqlalchemy.pool import StaticPool
 DEFAULT_DATABASE_URL = "sqlite:///./branch_chat.db"
 
 
+def database_url() -> str:
+    """`DATABASE_URL`, or the local SQLite file if it is unset or blank."""
+    return os.getenv("DATABASE_URL", "").strip() or DEFAULT_DATABASE_URL
+
+
 def make_engine(url: str | None = None) -> Engine:
-    url = url or os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    url = url or database_url()
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     # An in-memory SQLite DB lives only as long as its connection, so share one.
     pool = {"poolclass": StaticPool} if url in ("sqlite://", "sqlite:///:memory:") else {}

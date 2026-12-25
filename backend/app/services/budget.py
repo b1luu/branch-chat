@@ -29,7 +29,7 @@ from collections import OrderedDict
 from collections.abc import Sequence
 
 from app.config import env_int
-from app.llm import ChatMessage, LLMProvider
+from app.llm import ChatMessage, LLMProvider, complete
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ DEFAULT_SUMMARY_MAX_TOKENS = 500
 CHARS_PER_TOKEN = 4
 MESSAGE_OVERHEAD_TOKENS = 4  # role markers / separators each provider adds per turn
 CUT_STEP = 8
-TURN_CHARS = 4_000
+TURN_CHARS = 4_000  # per-turn cap, so one huge message can't blow a summarizer's context
 CACHE_SIZE = 256
 
 SUMMARY_PREFIX = "Summary of the earlier part of this conversation (older turns condensed):"
@@ -64,6 +64,11 @@ def summary_max_tokens_from_env() -> int:
 
 def estimate_tokens(text: str) -> int:
     return math.ceil(len(text) / CHARS_PER_TOKEN)
+
+
+def clip_turn(text: str) -> str:
+    """`text` cut to TURN_CHARS, for summarizer transcripts (here and in merge)."""
+    return text if len(text) <= TURN_CHARS else text[: TURN_CHARS - 1] + "…"
 
 
 def estimate_message(m: ChatMessage) -> int:
@@ -111,11 +116,7 @@ def build_summarizer_prompt(old: Sequence[ChatMessage], max_chars: int) -> list[
     (keeping its most recent part), so the summarizer call itself stays bounded.
     """
     speaker = {"user": "User", "assistant": "Assistant", "system": "Note"}
-    lines = []
-    for m in old:
-        text = m.content if len(m.content) <= TURN_CHARS else m.content[: TURN_CHARS - 1] + "…"
-        lines.append(f"{speaker[m.role]}: {text}")
-    transcript = "\n\n".join(lines)
+    transcript = "\n\n".join(f"{speaker[m.role]}: {clip_turn(m.content)}" for m in old)
     if len(transcript) > max_chars:
         transcript = "[…earlier turns omitted…]\n\n" + transcript[-max_chars:]
     user = f"Conversation so far:\n\n{transcript}\n\nSummarize it."
@@ -139,7 +140,7 @@ async def summarize(
         return _cache[key]
     prompt = build_summarizer_prompt(old, max_chars)
     try:
-        text = "".join([c async for c in provider.stream(prompt, max_tokens=max_tokens)]).strip()
+        text = await complete(provider, prompt, max_tokens)
     except Exception:
         logger.exception("LLM provider %s failed while summarizing ancestors", provider.name)
         return None

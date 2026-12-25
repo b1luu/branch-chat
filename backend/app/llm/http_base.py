@@ -36,6 +36,26 @@ class StreamState:
     saw_done: bool = False
 
 
+async def iter_lines(response: httpx.Response) -> AsyncIterator[str]:
+    """Yield the body's lines, split only where SSE does: LF, CRLF or CR.
+
+    Not `response.aiter_lines()`: that uses `str.splitlines`, which also breaks
+    on U+2028, U+2029 and U+0085. Those are legal unescaped inside a JSON
+    string, so one in a reply cut its event in half ("Malformed stream event").
+    `bytes.splitlines` knows only the three real line endings.
+    """
+    buffer = b""
+    async for chunk in response.aiter_bytes():
+        lines = (buffer + chunk).splitlines(keepends=True)
+        # Hold back the last line unless it certainly ended. A final CR may be
+        # the first half of a CRLF split across two chunks.
+        buffer = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
+        for line in lines:
+            yield line.decode("utf-8", errors="replace")
+    if buffer:
+        yield buffer.decode("utf-8", errors="replace")
+
+
 async def iter_sse_json(
     response: httpx.Response, state: StreamState | None = None
 ) -> AsyncIterator[dict[str, Any]]:
@@ -48,7 +68,7 @@ async def iter_sse_json(
     The iterator ends the same way whether `[DONE]` arrived or the server just
     closed the body, so pass a `state` to find out which (`state.saw_done`).
     """
-    async for line in response.aiter_lines():
+    async for line in iter_lines(response):
         if not line.startswith("data:"):
             continue
         payload = line[len("data:") :].strip()

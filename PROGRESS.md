@@ -512,3 +512,19 @@ Newest entries at the bottom. Each sprint appends one entry (format in CLAUDE.md
 - Checks: backend ruff + pytest (401 passed, 30 skipped, no backend change), frontend lint + 224 tests + build.
 - No new deps (`@vitest/coverage-v8` was installed `--no-save` only to find weak spots; not committed).
 - Next: backlog complete. Still suggested: re-merge of a grown branch replacing the earlier note (Q6, product call for Brandon); renaming a conversation from the UI if wanted (product call).
+
+## 2026-12-25 06:53 UTC — Q39 (bug hunt + readability refactor, requested by Brandon)
+- Status: green
+- Fixed:
+  - A reply containing U+2028, U+2029 or U+0085 failed with "Malformed stream event": httpx's `aiter_lines` splits on them, SSE doesn't. New `http_base.iter_lines` splits on LF/CRLF/CR only.
+  - An ancestor summary containing half an emoji was cached and put in every later prompt on that branch, which then couldn't be encoded, so each reply failed. Now cleaned like replies and notes.
+  - `RATE_LIMIT_ENABLED=` (blank) or a typo silently turned the rate limiter off. True/false settings now use `env_bool`: blank means default, a typo stops startup (same rule as Q36). A blank `DATABASE_URL` means the default too.
+  - A `%` in `DATABASE_URL` (URL-encoded password) crashed the migrate-on-start step.
+  - `NaN` / `1e999` in a request body was a 500 instead of a 422.
+  - The rate-limit message read "Try again in 3 s.. Try again in 3 s.": server and UI both added the hint. The server's detail is now just "Rate limit exceeded" (the wait stays in `Retry-After`).
+  - "Ask about this" didn't appear when the drag was released outside the message list (e.g. over the composer), and stayed after clicking away. The listener is now on the document, and the button's own label no longer counts as highlighted text.
+- Refactor (no intended behaviour change): `app/text.py` (text cleaning, so services no longer import it from `app.api`), `llm.complete()` shared by merge and budget, `chat._save_reply`, one `clip_turn` and one `database_url`; frontend `useConversations` hook out of `App`, `MessageBubble` out of `ChatView`, `pathTo` and `errorText` replace duplicates.
+- Tests: `test_text_and_env_edge_cases.py`, plus new cases in `ChatView.test.tsx` and `selection.test.ts`. Four existing backend tests only changed imports / a renamed helper.
+- Checks: backend ruff + pytest (also the database tests on a local Postgres 16), frontend lint + tests + build; highlight flow checked in Chromium.
+- No new deps.
+- Next: backlog complete. Still suggested: re-merge of a grown branch replacing the earlier note (Q6, product call for Brandon).

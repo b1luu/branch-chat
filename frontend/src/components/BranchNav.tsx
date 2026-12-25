@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { mergeBranch } from "../api/client.ts";
 import type { TreeNode } from "../api/types.ts";
 import { branchSegments, branchTip } from "../tree.ts";
-import { codePointLength, truncateCodePoints } from "../text.ts";
+import { codePointLength, errorText, truncateCodePoints } from "../text.ts";
 
 interface BranchNavProps {
   nodes: readonly TreeNode[];
@@ -66,7 +66,7 @@ export default function BranchNav({ nodes, activeLeaf, onSelect }: BranchNavProp
       await mergeBranch(activeLeaf);
       if (mounted.current) onSelect(backTarget);
     } catch (err) {
-      if (mounted.current) setMergeError(err instanceof Error ? err.message : String(err));
+      if (mounted.current) setMergeError(errorText(err));
     } finally {
       if (mounted.current) setMerging(false);
     }

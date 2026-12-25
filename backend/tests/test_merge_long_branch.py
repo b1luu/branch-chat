@@ -9,7 +9,8 @@ from sqlalchemy import Engine
 from app.db.session import make_session_factory
 from app.main import create_app
 from app.services import merge
-from app.services.merge import MIN_TRANSCRIPT_CHARS, TURN_CHARS, _fit_turns, transcript_chars_for
+from app.services.budget import TURN_CHARS
+from app.services.merge import MIN_TRANSCRIPT_CHARS, _fit_turns, transcript_chars_for
 from tests.test_merge import RecordingProvider, build_tree, reply
 
 

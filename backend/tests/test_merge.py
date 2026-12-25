@@ -14,8 +14,9 @@ from app.db.models import Note
 from app.db.session import make_session_factory
 from app.llm import DEFAULT_MAX_TOKENS, ChatMessage, LLMProvider, MockProvider
 from app.main import create_app
+from app.services.budget import TURN_CHARS
 from app.services.chat import NOTE_PREFIX
-from app.services.merge import SUMMARY_SYSTEM_PROMPT, TURN_CHARS
+from app.services.merge import SUMMARY_SYSTEM_PROMPT
 
 
 class RecordingProvider(LLMProvider):

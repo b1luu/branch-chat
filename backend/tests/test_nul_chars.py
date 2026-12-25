@@ -19,13 +19,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from app.api.validation import clean_text
 from app.db.base import Base
 from app.db.models import Conversation, Message, Note, Role
 from app.db.session import make_engine, make_session_factory
 from app.llm import DEFAULT_MAX_TOKENS, ChatMessage, LLMProvider
 from app.main import create_app
 from app.services.preview import make_preview, markdown_to_text
+from app.text import clean_text
 from tests.test_reply_sse import done, new_conversation, parse_sse, reply
 
 
